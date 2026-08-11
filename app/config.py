@@ -29,7 +29,7 @@ class Settings(BaseSettings):
 
     # Ingestion
     demo_data_dir: str = "data/demo"
-    nflverse_default_seasons: list[int] = [2024]
+    nflverse_default_seasons: list[int] = [2025]
 
     log_level: str = "INFO"
 
