@@ -9,18 +9,28 @@ here instead of asking, rather than blocking on them.
   the sandbox, `pyproject.toml` requires `>=3.11` so local dev/tests run
   as-is, while `Dockerfile` uses `python:3.12-slim` to match the prompt's
   recommended stack exactly for the shipped container.
-- **No Docker daemon available in this build sandbox** (client only, no
-  `dockerd` socket). `docker compose up --build` could not be executed
-  here to verify end-to-end. The tested local fallback actually exercised
-  in this environment: system PostgreSQL 16 (`service postgresql start`),
-  a `.venv` with `pip install -e ".[dev]"`, `alembic upgrade head`,
-  `python scripts/seed_demo.py`, the full `pytest` suite, and
-  `streamlit run app/ui/streamlit_app.py`. All of those ran successfully
-  and are the basis for "tests pass" / "demo works" claims in the README.
-  The Dockerfile/docker-compose.yml are written to the same contract
-  (same entrypoint script, same `DATABASE_URL` shape) but are unverified
-  in *this* sandbox — verify with `docker compose up --build` wherever
-  Docker is available before relying on it.
+- **`docker compose up --build` is unverified in this sandbox — blocked at
+  image pull, not at the daemon.** The Docker daemon *does* start here
+  (`dockerd`), and `docker compose config` validates the compose file, but
+  pulling the `postgres:16` and `python:3.12-slim` base images fails: the
+  sandbox's egress policy returns 403 for
+  `production.cloudfront.docker.com:443` (Docker Hub's layer CDN). That is
+  an environment network restriction, not a defect in the Dockerfile or
+  compose file, and it cannot be worked around from inside the sandbox.
+  What *was* verified instead is `scripts/entrypoint.sh` — the exact script
+  the Dockerfile sets as its `ENTRYPOINT` — run directly against a local
+  Postgres: it ran migrations, seeded demo data idempotently, and served
+  Streamlit on 8501 (health check 200). So the container's startup logic is
+  tested; only the image build/pull and container networking are not.
+  Verify with `docker compose up --build` wherever image pulls are allowed.
+- **The tested local fallback** (README "Option B"), fully exercised here:
+  system PostgreSQL 16 (`service postgresql start`), a `.venv` with
+  `pip install -e ".[dev]"`, `createdb ffh` + `createdb ffh_test`,
+  `alembic upgrade head` from an empty database, `python scripts/seed_demo.py`
+  (run repeatedly to confirm idempotency), the full `pytest` suite (27
+  passed), and `streamlit run app/ui/streamlit_app.py` driven end-to-end in
+  a real headless browser. These runs are the basis for the "tests pass" and
+  "demo works" claims in the README.
 - **psycopg3 (`psycopg[binary]`) over psycopg2**, since it's the
   SQLAlchemy 2.x-recommended driver and ships prebuilt wheels (no libpq
   headers needed in the container).

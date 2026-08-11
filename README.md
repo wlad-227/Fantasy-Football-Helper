@@ -27,19 +27,23 @@ Then open **http://localhost:8501**. The container runs migrations,
 seeds the bundled demo dataset, and starts Streamlit automatically. First
 build can take a minute or two (installs numpy/polars/nflreadpy).
 
-> Docker wasn't available in the sandbox this MVP was built in (see
-> [DECISIONS.md](DECISIONS.md)), so this exact path is unverified end to
-> end — everything below it *was* run successfully in that sandbox as the
-> tested fallback.
+> **This exact path is unverified.** The sandbox this MVP was built in
+> blocks Docker Hub image pulls (403 on Docker Hub's layer CDN), so
+> `docker compose up --build` could not be completed there. The compose file
+> validates and `scripts/entrypoint.sh` — the container's `ENTRYPOINT` — was
+> verified directly (migrations → idempotent seed → Streamlit serving), but
+> the image build and container networking were not. Option B below was run
+> end to end and is the tested path. See [DECISIONS.md](DECISIONS.md).
 
 ### Option B — Local Python (tested fallback)
 
 Requires a local PostgreSQL 16 server and Python 3.11+.
 
 ```bash
-# 1. Create the database (adjust for your local Postgres setup)
+# 1. Create the databases (adjust for your local Postgres setup)
 createuser ffh --pwprompt   # password: ffh_dev_password (or edit .env)
 createdb ffh -O ffh
+createdb ffh_test -O ffh    # only needed to run the test suite (step 6)
 
 # 2. Install dependencies
 python3 -m venv .venv && source .venv/bin/activate
@@ -54,7 +58,7 @@ alembic upgrade head
 # 5. Seed the bundled demo data (idempotent — safe to re-run)
 python scripts/seed_demo.py
 
-# 6. Run the test suite
+# 6. Run the test suite (uses the separate ffh_test database from step 1)
 pytest
 
 # 7. Launch the app
@@ -131,13 +135,17 @@ pytest tests/unit      # pure logic, no DB
 pytest -k monte_carlo  # one area
 ```
 
-30 tests currently pass, covering (per the MVP's required list): default
+27 tests currently pass, covering (per the MVP's required list): default
 PPR scoring, legal lineup generation incl. FLEX eligibility, canonical
 ID/name resolution incl. ambiguous-name failure, as-of temporal queries,
 baseline projector look-ahead exclusion, small-sample projection fallback,
 Monte Carlo seed reproducibility, optimizer win-probability selection, and
-a full demo end-to-end analysis. Integration/temporal tests use a separate
-`ffh_test` database (see [DECISIONS.md](DECISIONS.md)).
+a full demo end-to-end analysis.
+
+Integration/temporal tests need the separate `ffh_test` database created in
+step 1 above (see [DECISIONS.md](DECISIONS.md) for why it's separate). Without
+it, those 8 tests error out with a connection failure while the 19 pure-logic
+tests still pass — if you see that, create `ffh_test` and re-run.
 
 ## Data source and fallback
 
