@@ -1,0 +1,32 @@
+services:
+  postgres:
+    image: postgres:16
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ffh
+      POSTGRES_PASSWORD: ffh_dev_password
+      POSTGRES_DB: ffh
+    volumes:
+      - ffh_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ffh -d ffh"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    ports:
+      - "5432:5432"
+
+  app:
+    build: .
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgresql+psycopg://ffh:ffh_dev_password@postgres:5432/ffh
+      SEED_DEMO_ON_START: "true"
+    ports:
+      - "8501:8501"
+
+volumes:
+  ffh_pgdata:
