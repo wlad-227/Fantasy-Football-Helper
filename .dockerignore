@@ -1,0 +1,15 @@
+# Keep the build context clean and reproducible. The Dockerfile copies
+# specific paths rather than ".", but these entries also guarantee that a
+# local .env or virtualenv can never be baked into the image.
+.env
+.venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.coverage
+htmlcov/
+.git/
+.gitignore
+tests/
+docker-compose.yml
