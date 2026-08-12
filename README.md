@@ -68,6 +68,122 @@ streamlit run app/ui/streamlit_app.py
 Open **http://localhost:8501**, click **"⚡ Load Demo League"** on the
 About page, then go to **5. Analyze** and click **"Run Analysis"**.
 
+## Deploy to Railway
+
+Puts the app on a public HTTPS URL. Railway runs the app and PostgreSQL as
+**two separate services** — `docker-compose.yml` is not used and is not needed
+in production. Everything below is browser-only; no Railway CLI required.
+
+### 1. Create the project from GitHub
+
+1. Go to **https://railway.com/new** and sign in with GitHub.
+2. Click **Deploy from GitHub repo**.
+3. Pick **`wlad-227/Fantasy-Football-Helper`**. Authorize Railway for the repo
+   if prompted.
+4. Railway creates a service and starts the first build. It reads
+   `railway.toml`, so it builds from the `Dockerfile` — you do **not** need to
+   set a build or start command by hand.
+
+### 2. Select the `main` branch
+
+Once the changes are merged to `main`:
+
+1. Open the app service → **Settings** → **Source**.
+2. Set **Branch** to **`main`** (Railway may have selected the default branch
+   already — confirm it says `main`).
+3. Leave **Root Directory** empty and **Wait for CI** off.
+
+### 3. Add PostgreSQL
+
+1. In the project canvas, click **＋ Create** → **Database** →
+   **Add PostgreSQL**.
+2. Wait for the `Postgres` service to finish provisioning.
+
+Railway attaches a persistent volume to this service, so your data survives
+redeploys.
+
+### 4. Link `DATABASE_URL` to the Postgres service
+
+Do **not** paste a literal connection string — use a reference so Railway keeps
+it correct if credentials rotate.
+
+1. Open the **app** service (not Postgres) → **Variables**.
+2. Click **＋ New Variable**.
+3. Name: `DATABASE_URL`
+4. Value: click **Add Reference** and choose the Postgres service's
+   **`DATABASE_URL`**, or type the reference literally:
+   ```
+   ${{Postgres.DATABASE_URL}}
+   ```
+   (If you renamed the database service, use its name in place of `Postgres`.)
+5. Click **Deploy** / **Apply changes**.
+
+Railway hands out `postgresql://…`, which SQLAlchemy would otherwise resolve to
+psycopg2 (not installed here). `app/config.py` rewrites the scheme to
+`postgresql+psycopg://` automatically, so the Railway-provided value works
+as-is — including a `?sslmode=require` suffix.
+
+### 5. Migrations — nothing to configure
+
+`scripts/entrypoint.sh` already runs, in order, on every container start:
+
+1. `python scripts/wait_for_db.py` — waits up to 60s for Postgres to accept
+   connections (Railway starts services independently, so the database may not
+   be ready the instant the app boots);
+2. `alembic upgrade head` — creates the schema on a fresh database, and is a
+   no-op once already at head;
+3. `python scripts/seed_demo.py` — idempotent demo seeding that never drops or
+   resets existing data.
+
+So a **Pre-Deploy Command is not required**. If you later run more than one
+replica, move migrations out of the entrypoint into
+**Settings → Deploy → Pre-Deploy Command** (`alembic upgrade head`) so replicas
+can't race each other.
+
+### 6. Generate a public domain
+
+1. App service → **Settings** → **Networking**.
+2. Under **Public Networking**, click **Generate Domain**.
+3. Leave the port field empty — Railway injects `$PORT` and the app binds it
+   (`0.0.0.0:$PORT`, falling back to `8501` locally). Only set a port manually
+   if Railway asks; then use **8501**.
+
+You get a URL like `https://fantasy-football-helper-production.up.railway.app`.
+
+### 7. Verify the deployment
+
+1. **Deploy logs** (app service → **Deployments** → latest) should show, in
+   order: `Database reachable at …`, `Running Alembic migrations…`,
+   `Seeding bundled demo dataset…`, `Starting Streamlit on 0.0.0.0:<port>…`.
+2. **Healthcheck** — Railway polls `/_stcore/health` (set in `railway.toml`)
+   and marks the deploy live only once it returns `200 ok`. You can hit it
+   yourself: `https://<your-domain>/_stcore/health` → `ok`.
+3. **Use the app** — open the domain, click **"⚡ Load Demo League"**, go to
+   **5. Analyze**, click **Run Analysis**, and confirm you get a recommended
+   lineup with a win probability.
+
+### Environment variables
+
+| Variable | Required | Set by | Notes |
+|---|---|---|---|
+| `DATABASE_URL` | **Yes** | You, as `${{Postgres.DATABASE_URL}}` | Bare `postgresql://` is fine; the scheme is normalized automatically. |
+| `PORT` | No | Railway, automatically | Do not set manually. Falls back to `8501` locally. |
+| `SEED_DEMO_ON_START` | No | Optional | Defaults to `true`. Set `false` to skip demo seeding. |
+| `MONTE_CARLO_DRAWS` | No | Optional | Defaults to `10000`. Lower it (e.g. `4000`) if you hit CPU limits. |
+
+No secrets are stored in the repository — `DATABASE_URL` exists only as a
+Railway variable reference.
+
+### Troubleshooting
+
+- **Crash loop, `ModuleNotFoundError: psycopg2`** — you're on a build predating
+  the URL normalization in `app/config.py`; redeploy from `main`.
+- **Healthcheck failing / 502** — confirm `DATABASE_URL` is set on the *app*
+  service, not only on Postgres. The entrypoint exits deliberately if the
+  database is unreachable after 60s; the deploy log names the host it tried.
+- **Deploy times out on first boot** — the initial migration plus demo seed
+  takes ~10-30s; `healthcheckTimeout` is already 300s in `railway.toml`.
+
 ## Using your own league/rosters instead of the demo
 
 1. **2. League Settings** — name your league, pick season/week, and adjust
@@ -121,10 +237,15 @@ app/
 alembic/                     Migrations (source of truth for schema changes)
 data/demo/                   Bundled real 2025-season CSV data (see below)
 scripts/
+  entrypoint.sh               Container start: wait for DB -> migrate -> seed -> Streamlit
+  wait_for_db.py              Blocks until Postgres accepts connections (Railway)
   seed_demo.py                Load the bundled demo dataset (idempotent, offline)
   ingest_nflverse.py          Pull live nflverse data (graceful network fallback)
   build_demo_dataset.py       Dev-only: regenerates data/demo/*.csv from nflverse
 tests/{unit,integration,temporal}/
+Dockerfile                   Production image (used by both compose and Railway)
+docker-compose.yml           LOCAL ONLY — Railway runs app + Postgres as separate services
+railway.toml                 Railway build/healthcheck/replica settings
 ```
 
 ## Tests
@@ -135,7 +256,7 @@ pytest tests/unit      # pure logic, no DB
 pytest -k monte_carlo  # one area
 ```
 
-27 tests currently pass, covering (per the MVP's required list): default
+37 tests currently pass, covering (per the MVP's required list): default
 PPR scoring, legal lineup generation incl. FLEX eligibility, canonical
 ID/name resolution incl. ambiguous-name failure, as-of temporal queries,
 baseline projector look-ahead exclusion, small-sample projection fallback,

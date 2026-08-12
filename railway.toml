@@ -1,0 +1,25 @@
+# Railway service configuration for the FFH app service.
+#
+# Deliberately minimal — it only pins things that make deploys reliable and
+# that Railway would otherwise have to guess:
+#   * build from the existing Dockerfile rather than auto-detecting a builder;
+#   * use Streamlit's real readiness endpoint as the healthcheck, so a deploy
+#     is only marked live once the app actually serves traffic;
+#   * keep a single replica, because scripts/entrypoint.sh runs
+#     `alembic upgrade head` at container start and concurrent replicas would
+#     race each other running migrations.
+#
+# PostgreSQL is a separate Railway service; it is not described here.
+# No secrets belong in this file — DATABASE_URL is set in the Railway
+# dashboard as a reference to the Postgres service.
+
+[build]
+builder = "DOCKERFILE"
+dockerfilePath = "Dockerfile"
+
+[deploy]
+healthcheckPath = "/_stcore/health"
+healthcheckTimeout = 300
+restartPolicyType = "ON_FAILURE"
+restartPolicyMaxRetries = 10
+numReplicas = 1

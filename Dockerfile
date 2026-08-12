@@ -14,6 +14,7 @@ COPY README.md ./README.md
 
 RUN pip install --no-cache-dir -e .
 
+# Local/compose default; Railway overrides via $PORT at runtime.
 EXPOSE 8501
 
 COPY scripts/entrypoint.sh /entrypoint.sh
